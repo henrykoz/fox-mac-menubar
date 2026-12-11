@@ -29,11 +29,12 @@ enum FoxRegisterMap {
         Int16(bitPattern: raw)
     }
 
-    /// G2 state bitfield decode. Priority: Fault -> Off Grid -> On Grid -> Standby.
+    /// G2 state bitfield decode. Priority: Fault -> Off Grid -> On Grid -> Checking -> Standby.
     static func decodeState(status1: UInt16, status3: UInt16) -> String {
         if (status1 & 0x40) != 0 { return "Fault" }
         if (status3 & 0x01) != 0 { return "Off Grid" }
         if (status1 & 0x04) != 0 { return "On Grid" }
+        if (status1 & 0x02) != 0 { return "Checking" }
         if (status1 & 0x01) != 0 { return "Standby" }
         return "Unknown"
     }

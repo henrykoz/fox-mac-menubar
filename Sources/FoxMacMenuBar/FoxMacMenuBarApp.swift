@@ -8,12 +8,9 @@ struct FoxMacMenuBarApp: App {
         MenuBarExtra {
             MenuBarPopoverView(monitor: monitor)
         } label: {
-            Image(nsImage: MenuBarImageRenderer.render(
-                isConfigured: monitor.settings.isConfigured,
-                solarText: monitor.menuBarSolarText,
-                loadText: monitor.menuBarLoadText,
-                isStale: monitor.reading != nil && monitor.isStale
-            ))
+            let image = MenuBarImageRenderer.render(mode: monitor.menuBarDisplayMode)
+            Image(nsImage: image)
+                .renderingMode(image.isTemplate ? .template : .original)
         }
         .menuBarExtraStyle(.window)
     }

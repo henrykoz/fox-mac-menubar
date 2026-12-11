@@ -8,19 +8,23 @@ final class InverterMonitor: ObservableObject {
     @Published var isPolling: Bool = false
     @Published var lastError: String?
     @Published var lastPollAttempt: Date?
+    @Published private(set) var isWakeupStandby: Bool = false
 
     let settings: AppSettings
 
+    private var wakeupStabilizer = WakeupStabilizer()
     private var pollTask: Task<Void, Never>?
     private var isSleeping = false
     private var cancellables = Set<AnyCancellable>()
     private var workspaceObservers: [NSObjectProtocol] = []
 
-    init(settings: AppSettings = AppSettings()) {
+    init(settings: AppSettings = AppSettings(), autoStart: Bool = true) {
         self.settings = settings
         observeWorkspaceSleepWake()
         observeSettingsChanges()
-        startPolling()
+        if autoStart {
+            startPolling()
+        }
     }
 
     deinit {
@@ -41,19 +45,44 @@ final class InverterMonitor: ObservableObject {
         return reading.gridOk ? PowerFormatter.formatCompact(reading.loadWatts) : "--"
     }
 
+    var menuBarDisplayMode: MenuBarDisplayMode {
+        guard settings.isConfigured else { return .setup }
+        if isOffline { return .offline }
+        if isWakeupStandby { return .standby }
+        return .reading(solarText: menuBarSolarText, loadText: menuBarLoadText)
+    }
+
     /// Plain-text summary (kept for accessibility/debugging).
     var menuBarTitle: String {
-        guard settings.isConfigured else {
+        switch menuBarDisplayMode {
+        case .setup:
             return "Setup"
+        case .offline:
+            return "Offline"
+        case .standby:
+            return "Standby"
+        case .reading(let solarText, let loadText):
+            return "\(solarText)  \(loadText)"
         }
-        let staleSuffix = (reading != nil && isStale) ? " !" : ""
-        return "\(menuBarSolarText)  \(menuBarLoadText)\(staleSuffix)"
     }
 
     var isStale: Bool {
         guard let reading else { return true }
-        let staleThreshold = Double(max(settings.pollIntervalSeconds * 3, 20))
+        let baseThreshold = Double(max(settings.pollIntervalSeconds * 3, 20))
+        let staleThreshold = isWakeupStandby
+            ? max(baseThreshold, WakeupStabilizer.wakeupOfflineGraceDuration)
+            : baseThreshold
         return Date().timeIntervalSince(reading.timestamp) > staleThreshold
+    }
+
+    /// True when configured and either the latest reading has gone stale or
+    /// polling has failed / finished without receiving a reading.
+    var isOffline: Bool {
+        guard settings.isConfigured else { return false }
+        if reading != nil {
+            return isStale
+        }
+        return lastError != nil || (lastPollAttempt != nil && !isPolling)
     }
 
     func startPolling() {
@@ -103,11 +132,23 @@ final class InverterMonitor: ObservableObject {
                 let client = ESP32StatusClient(hostOrURL: espHost, timeoutSeconds: 4.0)
                 newReading = try await client.fetchReading()
             }
-            self.reading = newReading
-            self.lastError = newReading.partialWarning
+            applyPollSuccess(newReading)
         } catch {
-            self.lastError = error.localizedDescription
+            applyPollFailure(error.localizedDescription)
         }
+    }
+
+    func applyPollSuccess(_ newReading: InverterReading, at now: Date = Date()) {
+        self.reading = newReading
+        self.lastError = newReading.partialWarning
+        wakeupStabilizer.recordSuccess(newReading, at: now)
+        self.isWakeupStandby = wakeupStabilizer.isWakeupStandby
+    }
+
+    func applyPollFailure(_ errorMessage: String, at now: Date = Date()) {
+        self.lastError = errorMessage
+        wakeupStabilizer.recordFailure(at: now)
+        self.isWakeupStandby = wakeupStabilizer.isWakeupStandby
     }
 
     private func observeSettingsChanges() {
@@ -115,6 +156,9 @@ final class InverterMonitor: ObservableObject {
         settings.objectWillChange
             .debounce(for: .milliseconds(450), scheduler: RunLoop.main)
             .sink { [weak self] _ in
+                self?.wakeupStabilizer.reset()
+                self?.isWakeupStandby = false
+                self?.objectWillChange.send()
                 self?.startPolling()
             }
             .store(in: &cancellables)

@@ -1,14 +1,45 @@
 import AppKit
 
-/// Renders the menu bar label (SF Symbols + monospaced-digit text) into a
-/// template `NSImage` so `MenuBarExtra` displays crisp monochrome icons
-/// (white on dark menu bars, black on light menu bars) without emoji fallback.
+enum MenuBarDisplayMode: Equatable, Sendable {
+    case setup
+    case offline
+    case standby
+    case reading(solarText: String, loadText: String)
+}
+
+/// Renders the menu bar label (SF Symbols + monospaced-digit text) into an
+/// `NSImage` for `MenuBarExtra`: crisp monochrome template images for normal
+/// and setup states, and high-contrast pill badges for Offline and Standby.
 enum MenuBarImageRenderer {
-    static func render(
+    private static let barHeight: CGFloat = 22
+
+    static func render(mode: MenuBarDisplayMode) -> NSImage {
+        switch mode {
+        case .offline:
+            return renderPillBadge(
+                title: "Offline",
+                symbolName: "sun.max.fill",
+                backgroundColor: NSColor(srgbRed: 0.80, green: 0.19, blue: 0.18, alpha: 1.0),
+                accessibilityDescription: "Fox Solar Monitor Offline"
+            )
+        case .standby:
+            return renderPillBadge(
+                title: "Standby",
+                symbolName: "sun.max.fill",
+                backgroundColor: NSColor(srgbRed: 0.22, green: 0.45, blue: 0.78, alpha: 1.0),
+                accessibilityDescription: "Fox Solar Monitor Standby"
+            )
+        case .setup:
+            return renderTemplateLabel(isConfigured: false, solarText: "", loadText: "")
+        case .reading(let solarText, let loadText):
+            return renderTemplateLabel(isConfigured: true, solarText: solarText, loadText: loadText)
+        }
+    }
+
+    private static func renderTemplateLabel(
         isConfigured: Bool,
         solarText: String,
-        loadText: String,
-        isStale: Bool
+        loadText: String
     ) -> NSImage {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
         let attrs: [NSAttributedString.Key: Any] = [
@@ -45,11 +76,10 @@ enum MenuBarImageRenderer {
                 segments.append(.symbol(bolt))
                 segments.append(.spacer(3))
             }
-            let suffix = isStale ? " !" : ""
-            segments.append(.text(NSAttributedString(string: loadText + suffix, attributes: attrs)))
+            segments.append(.text(NSAttributedString(string: loadText, attributes: attrs)))
         }
 
-        let height: CGFloat = 22
+        let height = barHeight
         var totalWidth: CGFloat = 2
         for seg in segments {
             switch seg {
@@ -88,6 +118,75 @@ enum MenuBarImageRenderer {
             return true
         }
         image.isTemplate = true
+        image.accessibilityDescription = !isConfigured
+            ? "Fox Solar Monitor Setup"
+            : "Solar \(solarText), Consumption \(loadText)"
+        return image
+    }
+
+    private static func renderPillBadge(
+        title: String,
+        symbolName: String,
+        backgroundColor: NSColor,
+        accessibilityDescription: String
+    ) -> NSImage {
+        let height = barHeight
+        let pillHeight: CGFloat = 17
+        let horizontalInset: CGFloat = 1
+        let pillPaddingLeading: CGFloat = 6
+        let pillPaddingTrailing: CGFloat = 7
+        let iconSpacing: CGFloat = 3.5
+
+        let font = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+        let text = NSAttributedString(
+            string: title,
+            attributes: [
+                .font: font,
+                .foregroundColor: NSColor.white
+            ]
+        )
+        let textSize = text.size()
+
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+        let icon = NSImage(systemSymbolName: symbolName, accessibilityDescription: accessibilityDescription)?
+            .withSymbolConfiguration(symbolConfig)
+        let iconWidth = icon?.size.width ?? 0
+        let contentSpacing = icon != nil ? iconSpacing : 0
+
+        let pillWidth = pillPaddingLeading + iconWidth + contentSpacing + ceil(textSize.width) + pillPaddingTrailing
+        let totalWidth = pillWidth + horizontalInset * 2
+
+        let image = NSImage(size: NSSize(width: totalWidth, height: height), flipped: false) { _ in
+            let pillY = (height - pillHeight) / 2.0
+            let pillRect = NSRect(x: horizontalInset, y: pillY, width: pillWidth, height: pillHeight)
+            let pillPath = NSBezierPath(
+                roundedRect: pillRect,
+                xRadius: pillHeight / 2.0,
+                yRadius: pillHeight / 2.0
+            )
+            backgroundColor.setFill()
+            pillPath.fill()
+
+            var x = horizontalInset + pillPaddingLeading
+            if let icon {
+                let iconY = (height - icon.size.height) / 2.0
+                icon.draw(
+                    in: NSRect(x: x, y: iconY, width: icon.size.width, height: icon.size.height),
+                    from: .zero,
+                    operation: .sourceOver,
+                    fraction: 1.0
+                )
+                x += icon.size.width + iconSpacing
+            }
+
+            // Visually center badge text using capHeight + descender.
+            let textY = (height - font.capHeight) / 2.0 + font.descender
+            text.draw(at: NSPoint(x: x, y: textY))
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = accessibilityDescription
         return image
     }
 }

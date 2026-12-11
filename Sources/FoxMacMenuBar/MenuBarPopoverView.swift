@@ -84,18 +84,24 @@ struct MenuBarPopoverView: View {
         if !settings.isConfigured {
             label = "Setup"
             color = .orange
-        } else if let reading = monitor.reading, !monitor.isStale {
+        } else if monitor.isOffline {
+            label = "Offline"
+            color = .red
+        } else if monitor.isWakeupStandby {
+            label = "Standby"
+            color = .blue
+        } else if let reading = monitor.reading {
             label = reading.state
             switch reading.state {
             case "On Grid": color = .green
-            case "Standby": color = .blue
+            case "Standby", "Checking": color = .blue
             case "Off Grid": color = .orange
             case "Fault": color = .red
             default: color = .secondary
             }
         } else {
-            label = "Offline"
-            color = .red
+            label = "Connecting"
+            color = .secondary
         }
 
         return Text(label)
@@ -111,29 +117,45 @@ struct MenuBarPopoverView: View {
     private var dashboardSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let reading = monitor.reading {
+                let hideUnstableWatts = monitor.isWakeupStandby && !monitor.isOffline
                 HStack(spacing: 10) {
                     metricCard(
                         title: "Solar Production",
                         icon: "sun.max.fill",
                         iconColor: .orange,
-                        value: reading.powerOk ? PowerFormatter.formatCompact(reading.pv1Watts) : "--",
-                        subtitle: reading.powerOk ? "\(reading.pv1Watts) W" : "Unread"
+                        value: hideUnstableWatts ? "--" : (reading.powerOk ? PowerFormatter.formatCompact(reading.pv1Watts) : "--"),
+                        subtitle: hideUnstableWatts ? "Standby" : (reading.powerOk ? "\(reading.pv1Watts) W" : "Unread")
                     )
 
                     metricCard(
                         title: "Consumption",
                         icon: "bolt.fill",
                         iconColor: .blue,
-                        value: reading.gridOk ? PowerFormatter.formatCompact(reading.loadWatts) : "--",
-                        subtitle: reading.gridOk ? "\(reading.loadWatts) W" : "Unread"
+                        value: hideUnstableWatts ? "--" : (reading.gridOk ? PowerFormatter.formatCompact(reading.loadWatts) : "--"),
+                        subtitle: hideUnstableWatts ? "Standby" : (reading.gridOk ? "\(reading.loadWatts) W" : "Unread")
                     )
+                }
+
+                if hideUnstableWatts {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "sunrise.fill")
+                            .foregroundStyle(.blue)
+                            .font(.caption)
+                        Text("Waking up on low light — waiting for stable solar output.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
                 }
 
                 VStack(spacing: 6) {
                     detailRow(
                         label: "Grid",
-                        value: gridSummary(reading),
-                        valueColor: gridColor(reading)
+                        value: hideUnstableWatts ? "Standby" : gridSummary(reading),
+                        valueColor: hideUnstableWatts ? .secondary : gridColor(reading)
                     )
                     detailRow(
                         label: "PV1 String",
@@ -168,7 +190,7 @@ struct MenuBarPopoverView: View {
                 .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
             }
 
-            if let error = monitor.lastError, !error.isEmpty {
+            if let error = monitor.lastError, !error.isEmpty, !(monitor.isWakeupStandby && !monitor.isOffline) {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
